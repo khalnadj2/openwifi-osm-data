@@ -85,7 +85,7 @@ def read_features(paths: list[pathlib.Path]):
                     yield json.loads(line)
 
 
-def build(paths: list[pathlib.Path], out: pathlib.Path) -> int:
+def build(paths: list[pathlib.Path], out: pathlib.Path, min_places: int = 1) -> int:
     tiles: dict[tuple[int, int], dict[str, dict]] = {}
     read = skipped = 0
     for feature in read_features(paths):
@@ -102,8 +102,9 @@ def build(paths: list[pathlib.Path], out: pathlib.Path) -> int:
 
     total = sum(len(v) for v in tiles.values())
     print(f"features read: {read}, skipped without type or position: {skipped}", file=sys.stderr)
-    if total == 0:
-        raise SystemExit("no WiFi places found in the input; refusing to publish empty data")
+    # The app reads a missing tile as "no places here", so a partial build would blank whole areas.
+    if total < min_places:
+        raise SystemExit(f"only {total} WiFi places found, expected at least {min_places}; refusing to publish")
 
     out.mkdir(parents=True, exist_ok=True)
     tiles_dir = out / "tiles" / str(ZOOM)
@@ -132,9 +133,10 @@ def build(paths: list[pathlib.Path], out: pathlib.Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--min-places", type=int, default=1, help="fail when fewer places than this are found")
     parser.add_argument("features", nargs="+", type=pathlib.Path, help="GeoJSON-seq files from osmium export")
     args = parser.parse_args()
-    total = build(args.features, args.out)
+    total = build(args.features, args.out, args.min_places)
     print(f"wrote {total} places", file=sys.stderr)
     return 0
 

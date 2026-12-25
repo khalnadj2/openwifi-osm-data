@@ -2,7 +2,8 @@ name: Build hotspot tiles
 
 on:
   schedule:
-    - cron: "0 3 * * 1"
+    # The weekly planet file reaches the AWS mirror on Thursday evening (UTC).
+    - cron: "0 6 * * 5"
   workflow_dispatch:
 
 permissions:
@@ -14,29 +15,35 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  BUCKET: osm-planet-us-west-2
+  AWS_DEFAULT_REGION: us-west-2
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
       - name: Install osmium
         run: sudo apt-get update && sudo apt-get install -y osmium-tool
 
-      - name: Download OSM extracts
+      - name: Find the latest planet file
+        id: planet
         run: |
-          mkdir -p data
-          curl -fL -o data/algeria.osm.pbf https://download.geofabrik.de/africa/algeria-latest.osm.pbf
+          key=$(aws s3api list-objects-v2 --no-sign-request --bucket "$BUCKET" --prefix planet/pbf/ \
+            --start-after "planet/pbf/$(date -u -d '60 days ago' +%Y)/" --query 'Contents[].Key' --output text \
+            | tr '\t' '\n' | grep -E '/planet-[0-9]{6}\.osm\.pbf$' | sort | tail -n 1)
+          test -n "$key"
+          echo "Using $key"
+          echo "url=s3://$BUCKET/$key" >> "$GITHUB_OUTPUT"
 
-      - name: Filter and export WiFi places
-        run: |
-          for name in algeria; do
-            osmium tags-filter "data/$name.osm.pbf" nwr/internet_access=wlan,yes,wifi -o "data/$name-wifi.osm.pbf" --overwrite
-            osmium export "data/$name-wifi.osm.pbf" -o "data/$name.geojsonseq" -f geojsonseq --attributes=type,id --overwrite
-          done
+      - name: Extract WiFi places
+        run: scripts/extract_wifi.sh "${{ steps.planet.outputs.url }}" data data/planet.geojsonseq
 
       - name: Build tiles
-        run: python3 scripts/build_tiles.py --out site data/algeria.geojsonseq
+        run: python3 scripts/build_tiles.py --out site --min-places 300000 data/planet.geojsonseq
 
       - uses: actions/upload-pages-artifact@v3
         with:
