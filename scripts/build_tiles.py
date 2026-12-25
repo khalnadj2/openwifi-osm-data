@@ -12,6 +12,7 @@ ZOOM = 12
 FORMAT = 2
 ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0 — https://www.openstreetmap.org/copyright"
 OSM_TYPES = {"node", "way", "relation"}
+WIFI_VALUES = {"wlan", "yes", "wifi"}
 
 
 def tile_for(lat: float, lon: float, zoom: int = ZOOM) -> tuple[int, int]:
@@ -62,6 +63,9 @@ def place_from(feature: dict) -> dict | None:
     if ref is None or point is None:
         return None
     tags = feature.get("properties") or {}
+    # osmium export also emits tagged nodes/ways pulled in only to build a place's geometry.
+    if tags.get("internet_access") not in WIFI_VALUES:
+        return None
     lat, lon = point
     return {
         "ref": ref,
@@ -101,7 +105,7 @@ def build(paths: list[pathlib.Path], out: pathlib.Path, min_places: int = 1) -> 
         tiles.setdefault(key, {})[place["ref"]] = place
 
     total = sum(len(v) for v in tiles.values())
-    print(f"features read: {read}, skipped without type or position: {skipped}", file=sys.stderr)
+    print(f"features read: {read}, skipped (non-WiFi or without type or position): {skipped}", file=sys.stderr)
     # The app reads a missing tile as "no places here", so a partial build would blank whole areas.
     if total < min_places:
         raise SystemExit(f"only {total} WiFi places found, expected at least {min_places}; refusing to publish")
